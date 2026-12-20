@@ -73,7 +73,7 @@ check_managed() {
 }
 
 check_target() {
-  local name listeners fragment
+  local name listeners fragment running=0
   check_managed
   for name in "${old_projects[@]}"; do
     [[ ! -e $caddy_dir/sites/$name.caddy && ! -L $caddy_dir/sites/$name.caddy ]] ||
@@ -83,8 +83,9 @@ check_target() {
     fi
   done
   if [[ $1 != upgrade && ( -e $site || -e $unit ) ]]; then fail "已有部署，请核对后运行 upgrade.sh。"; fi
+  if systemctl is-active --quiet "$project.service"; then running=1; fi
   if [[ ! -e $unit ]]; then
-    if systemctl is-active --quiet "$project.service"; then fail "同名服务仍在运行。"; fi
+    if (( running )); then fail "同名服务仍在运行。"; fi
     fragment=$(systemctl show -p FragmentPath --value "$project.service")
     [[ -z $fragment ]] || fail "已有同名服务。"
   fi
@@ -92,7 +93,7 @@ check_target() {
     listeners=$(ss -H -ltn 'sport = :8140')
     [[ -z $listeners ]] || fail "8140 已被占用，请先排查。"
   fi
-  if ! systemctl is-active --quiet "$project.service"; then
+  if (( ! running )); then
     listeners=$(ss -H -ltn 'sport = :8141')
     [[ -z $listeners ]] || fail "8141 已被占用，请先排查。"
   fi
@@ -131,15 +132,19 @@ ensure_dependencies() (
   (( EUID == 0 )) || return 0
   umask 022
   local spec cmd pkg minimum
-  local -a missing=() commands=(git:git:2.34 curl:curl jq:jq:1.6 setfacl:acl tar:tar gzip:gzip)
+  if ! dependency_ready git 2.34 || ! dependency_ready curl "" || ! dependency_ready ss "" ||
+     [[ ! -s /etc/ssl/certs/ca-certificates.crt ]]; then
+    fail "请按 keepraw/ops 准备 Git 2.34+、curl、iproute2 和 CA 证书。"
+  fi
+  local -a missing=() commands=(jq:jq:1.6 setfacl:acl tar:tar gzip:gzip)
   if [[ ${1:-} != mcp ]]; then
-    commands+=(ss:iproute2 openssl:openssl unzip:unzip rclone:rclone:1.53 aria2c:aria2:1.35)
+    commands+=(openssl:openssl unzip:unzip rclone:rclone:1.53 aria2c:aria2:1.35)
   fi
   for spec in "${commands[@]}"; do
     IFS=: read -r cmd pkg minimum <<<"$spec"
     if ! dependency_ready "$cmd" "$minimum"; then missing+=("$pkg"); fi
   done
-  for pkg in ca-certificates libstdc++6 libatomic1; do
+  for pkg in libstdc++6 libatomic1; do
     if [[ $(dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null || :) != 'install ok installed' ]]; then missing+=("$pkg"); fi
   done
   if (( ${#missing[@]} )); then
@@ -150,7 +155,6 @@ ensure_dependencies() (
       dependency_ready "$cmd" "$minimum" || fail "请检查发行版软件源和 $pkg ${minimum:+(最低版本 $minimum)}。"
     done
   fi
-  [[ -s /etc/ssl/certs/ca-certificates.crt ]] || fail "请修复 ca-certificates 证书库。"
 )
 
 require_caddy() {

@@ -31,8 +31,8 @@
 | --- | --- |
 | 主机 | Debian 12/13 或 Ubuntu 22.04/24.04/26.04 LTS，amd64 或 arm64，systemd、Bash、apt、runuser、可执行且支持 POSIX ACL 的 `/opt` |
 | 网络 | 域名解析到本机，公网 TCP 80/443 可用。部署需访问软件源、GitHub、nodejs.org、registry.npmjs.org 和网盘 |
-| 主机工具 | 引导需要 curl 和 CA 证书。安装器补齐 Git ≥ 2.34、jq ≥ 1.6、aria2 ≥ 1.35、rclone ≥ 1.53、OpenSSL、unzip、acl、iproute2、tar、gzip、libstdc++6、libatomic1 |
-| 网页 | 宿主机 Caddy 2，首次可由 apt 安装。AriaNg 1.3.15 由脚本下载并校验 |
+| 主机工具 | 引导需要 curl 和 CA 证书。ops 提供 Git ≥ 2.34 和 iproute2。安装器补齐 jq ≥ 1.6、aria2 ≥ 1.35、rclone ≥ 1.53、OpenSSL、unzip、acl、tar、gzip、libstdc++6、libatomic1 |
+| 网页 | 宿主机 Caddy 2，首次由 ops 安装。AriaNg 1.3.15 由脚本下载并校验 |
 | MCP | [aria2-mcp 固定提交](https://github.com/iavjkae/aria2-mcp/tree/7f8599303a57e2cb10b79cc269e1da831c983ebc)，[私有 Node.js 24.24.0](https://nodejs.org/en/blog/release/v24.24.0)，锁定 TypeScript 5.9.3、MCP SDK 1.32.1、Zod 3.25.76 |
 
 主机已有 Node 20、npm 9、nvm 或没有 Node 均可。安装时用私有 Node 随附的 npm 按上游锁文件安装和编译，保留本地 Node 和生产依赖。启动无需联网安装、调用 npx 或加载登录 Shell。Magpie 和 OpenClaw 客户端按需自行部署。
@@ -49,7 +49,7 @@
 (set -o pipefail && curl -fsSL https://raw.githubusercontent.com/keepraw/keepraw-download/main/bootstrap.sh | bash)
 ```
 
-1. 脚本检查项目目录、站点和端口，通过 apt 补齐工具，克隆 `main`。全新服务器调用 [ops 初始化脚本](https://github.com/keepraw/ops/blob/c12751acce5533af223ee26fe0ab863e3ead346e/host/bootstrap.sh) 的 `--caddy-only`，先校验摘要，项目不写主配置。已有 Caddy 2 必须由 systemd 管理，主配置仅含 `import sites/*.caddy`。不要为本项目单独安装 Docker。全新服务器需能访问 Caddy 官方软件源。
+1. 脚本检查项目目录、站点和端口。全新服务器调用 [ops 初始化脚本](https://github.com/keepraw/ops/blob/5821a63fe3e016ddda9b52ce9e9ad74a2a86ad83/host/bootstrap.sh) 的 `--caddy-only`，先校验摘要，项目不写主配置。宿主准备好后克隆 `main`，由 `install.sh` 统一补齐项目专用依赖。已有 Caddy 2 必须由 systemd 管理，主配置仅含 `import sites/*.caddy`。不要为本项目单独安装 Docker。全新服务器需能访问 Caddy 官方软件源。
 2. 选择已有普通账号，输入域名和两次 WebUI 密码（至少 9 个字符，最多 72 字节）。密码不符合要求或两次输入不一致时，只需重新输入密码。安装器自动生成 RPC 密钥。已有 rclone 远端只有一个时直接使用，有多个时按提示输入名称。没有远端时按 `n` 新建 OneDrive 远端，按提示授权、保存并用 `q` 退出。
 3. 脚本验证远端、创建 `RemoteDownloads`，下载并校验 [AriaNg 1.3.15](https://github.com/mayswind/AriaNg/releases/tag/1.3.15) 压缩包。以 MCP 账号构建并发布本地 MCP，输出不含密钥的 Magpie 配置。安装和启动 systemd 服务，确认 RPC 认证成功后才发布 Caddy 站点。服务开机自动启动，注销 SSH 不影响运行。
 4. 打开安装后显示的 HTTPS 地址，用 `admin` 和刚设置的密码登录。允许浏览器使用站点存储。AriaNg 通过同域 `wss://域名/jsonrpc` 连接，密钥在内存中使用，网页内无需填写。
@@ -58,12 +58,10 @@
 
 ### 手动安装
 
-由 root 操作。已有符合上述规范的 Caddy，确认本机没有同名服务、旧站点和端口占用。下列命令只用于目标目录不存在时。
+由 root 操作。先按 ops 准备上述宿主工具和 Caddy，确认本机没有同名服务、旧站点和端口占用。下列命令只用于目标目录不存在时。
 
 ```bash
 umask 022
-apt-get update
-apt-get install -y --no-remove ca-certificates git curl openssl jq unzip acl iproute2 aria2 rclone
 mkdir -m 755 /opt/keepraw-download &&
   git clone https://github.com/keepraw/keepraw-download.git /opt/keepraw-download &&
   cd /opt/keepraw-download

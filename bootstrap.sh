@@ -39,7 +39,6 @@ cd $base && bash upgrade.sh"
 
 check_host() {
   (( EUID == 0 )) || fail "请先用 su - 切换到 root，或在 root 的交互终端中运行安装命令。"
-  check_paths
   ( : </dev/tty >/dev/tty ) 2>/dev/null || fail "需要可交互的控制终端，SSH 请分配 TTY。"
   [[ -r $etc/os-release && -d /run/systemd/system ]] || fail "需要由 systemd 管理的 Debian 或 Ubuntu 主机。"
   # shellcheck source=/dev/null
@@ -49,7 +48,7 @@ check_host() {
     *) fail "一键安装支持 Debian 12/13 和 Ubuntu 22.04/24.04/26.04 LTS。" ;;
   esac
   local cmd
-  for cmd in apt-get dpkg systemctl curl sha256sum flock runuser; do
+  for cmd in dpkg systemctl curl sha256sum flock runuser; do
     command -v "$cmd" >/dev/null || fail "宿主机缺少 $cmd，请先补齐基础工具。"
   done
   case $(dpkg --print-architecture) in
@@ -86,15 +85,10 @@ check_ports() {
   done <<<"$listeners"
 }
 
-install_packages() {
-  apt-get update
-  DEBIAN_FRONTEND=noninteractive apt-get install -y --no-remove --no-upgrade "$@"
-}
-
 # 仅全新主机交给 ops。固定代码和摘要，避免执行不完整或未审阅的脚本。
 initialize_caddy() {
-  local revision=c12751acce5533af223ee26fe0ab863e3ead346e
-  local digest=24ba7100c2145dde8c391d36aa9099d68753763d451213c29552641c37b3d3a4
+  local revision=5821a63fe3e016ddda9b52ce9e9ad74a2a86ad83
+  local digest=146ac0f7894cfb6396050f43b792ff31db0b5d38020901130b10533fee994be9
   curl -qfsSL --proto '=https' "https://raw.githubusercontent.com/keepraw/ops/$revision/host/bootstrap.sh" -o "$stage/ops.sh"
   printf '%s  %s\n' "$digest" "$stage/ops.sh" | sha256sum -c --status || fail "ops 初始化脚本校验失败。"
   bash "$stage/ops.sh" --caddy-only
@@ -108,36 +102,22 @@ main() {
   exec 8<"$parent"
   flock -n 8 || fail "已有安装任务正在运行。"
   check_paths
-  local init=0 cmd
-  local -a missing=()
-  if [[ -e $caddy_dir || -L $caddy_dir ]] || command -v caddy >/dev/null; then
-    check_caddy
-  else
-    init=1
-  fi
-  command -v ss >/dev/null || install_packages iproute2
-  check_ports
-  for cmd in git jq openssl unzip rclone; do
-    if ! command -v "$cmd" >/dev/null; then missing+=("$cmd"); fi
-  done
-  command -v aria2c >/dev/null || missing+=(aria2)
-  command -v setfacl >/dev/null || missing+=(acl)
-  if (( ${#missing[@]} )) || [[ ! -s /etc/ssl/certs/ca-certificates.crt ]]; then
-    install_packages ca-certificates "${missing[@]}"
-  fi
-
   stage=$(mktemp -d)
   trap 'rm -r -- "$stage"' EXIT
-  GIT_TERMINAL_PROMPT=0 git clone --branch main --single-branch "$repo" "$stage/project"
-  check_paths
-  if (( init )); then
-    [[ ! -e $caddy_dir && ! -L $caddy_dir ]] || fail "Caddy 配置已出现，请重新核对。"
-    check_ports
+  if [[ ! -e $caddy_dir && ! -L $caddy_dir ]] && ! command -v caddy >/dev/null; then
+    # 全新精简系统可能还没有 ss。在已有工具时，先阻止明显的端口冲突。
+    if command -v ss >/dev/null; then check_ports; fi
     initialize_caddy
   fi
   check_caddy
+  if ! command -v ss >/dev/null || ! command -v git >/dev/null; then
+    fail "请先用 keepraw/ops 的 host/bootstrap.sh --caddy-only 准备 iproute2 和 Git。"
+  fi
   check_ports
+  GIT_TERMINAL_PROMPT=0 git clone --branch main --single-branch "$repo" "$stage/project"
+  # 下载期间目录或入口可能变化。专用依赖只由项目的 install.sh 处理。
   check_paths
+  check_caddy
   runuser -u caddy -- test -x "$parent" || fail "请先允许 caddy 用户穿过 $parent。"
   # mkdir 在目标已存在时失败，绝不递归修改现有目录的属主。
   mkdir -m 755 -- "$base"
