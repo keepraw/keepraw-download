@@ -16,9 +16,9 @@ fi
 if [[ $# == 0 ]]; then
   (( EUID == 0 )) || fail "首次部署请在 root 终端执行 cd $base && bash install.sh。"
 else
+  require_user
   (( EUID != 0 )) && [[ $PWD != "$base" ]] || fail "本地测试请用普通账号在测试目录运行 bash install.sh --prepare。"
 fi
-require_user
 for name in "${old_projects[@]}"; do
   [[ $PWD != "$parent/$name" ]] || fail "请勿在旧目录安装，请按 DEPLOY.md 迁移到 $base。"
 done
@@ -27,11 +27,12 @@ if [[ $# == 0 ]]; then
   require_project
   require_caddy
   ensure_dependencies
+  check_target new
+else
+  for cmd in aria2c rclone curl jq openssl; do
+    command -v "$cmd" >/dev/null || fail "请先安装 $cmd。"
+  done
 fi
-if [[ $PWD == "$base" ]]; then check_target new; fi
-for cmd in aria2c rclone curl jq openssl; do
-  command -v "$cmd" >/dev/null || fail "请先安装 $cmd。"
-done
 check_data_paths
 [[ ! -e $config/aria2.conf && ! -e $config/native.conf && ! -e $config/aria2.session ]] ||
   fail "已有 Aria2 状态，请用 upgrade.sh，避免重新初始化。"

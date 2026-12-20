@@ -15,7 +15,7 @@ cat >"$sandbox/ops" <<'OPS'
 set -eu
 [[ $1 == --caddy-only ]]
 mkdir -p "$sandbox/etc/caddy/sites"
-cp "$sandbox/bin/mock" "$sandbox/bin/caddy"
+for cmd in caddy ss git; do cp "$sandbox/bin/mock" "$sandbox/bin/$cmd"; done
 echo 'import sites/*.caddy' > "$sandbox/etc/caddy/Caddyfile"
 echo ops >> "$sandbox/calls"
 OPS
@@ -49,27 +49,13 @@ case ${0##*/} in
     if [[ -f $sandbox/download-error ]]; then exit 22; fi
     cat "$sandbox/bootstrap.sh" ;;
   runuser) [[ $* == "-u caddy -- test -x $sandbox/opt" ]] ;;
-  apt-get)
-    [[ ! -t 0 && $mock_uid == 0 ]]
-    echo "$*" >>"$sandbox/calls"
-    case $* in
-      update) ;;
-      'install -y --no-remove --no-upgrade iproute2') cp "$0" "$sandbox/bin/ss" ;;
-      'install -y --no-remove --no-upgrade ca-certificates git jq openssl unzip rclone aria2 acl')
-        for cmd in git jq openssl unzip rclone aria2c setfacl; do cp "$0" "$sandbox/bin/$cmd"; done ;;
-      'install -y --no-remove --no-upgrade caddy')
-        mkdir "$sandbox/etc/caddy"
-        cp "$0" "$sandbox/bin/caddy"
-        echo ':80 { root * /usr/share/caddy file_server }' >"$sandbox/etc/caddy/Caddyfile" ;;
-      *) exit 1 ;;
-    esac ;;
+  apt-get) echo "unexpected apt-get" >> "$sandbox/calls"; exit 99 ;;
   git)
     [[ $* == "clone --branch main --single-branch https://github.com/keepraw/keepraw-download.git "*"/project" ]]
     [[ $GIT_TERMINAL_PROMPT == 0 && ! -t 0 && $mock_uid == 0 ]]
     echo clone >>"$sandbox/calls"
     if [[ -f $sandbox/bad-clone ]]; then exit 37; fi
     if [[ -f $sandbox/late-caddy ]]; then
-      mkdir "$sandbox/etc/caddy"
       echo 'late.example.com {}' >"$sandbox/etc/caddy/Caddyfile"
     fi
     mkdir -p "${!#}/.git"
@@ -155,25 +141,24 @@ mv "$sandbox/busy" "$sandbox/foreign"
 run_test 1 443 unchanged
 rm "$sandbox/foreign"
 rm "$bin/ss"
-touch "$sandbox/bad-clone"
-run_test 37
-grep -Fxq 'install -y --no-remove --no-upgrade iproute2' "$sandbox/calls"
-grep -Fxq 'install -y --no-remove --no-upgrade ca-certificates git jq openssl unzip rclone aria2 acl' "$sandbox/calls"
-[[ ! -e $base && ! -e $sandbox/etc/caddy ]]
-mv "$sandbox/bad-clone" "$sandbox/late-caddy"
-run_test 1 Caddy
-grep -Fxq 'late.example.com {}' "$sandbox/etc/caddy/Caddyfile"
-mv "$sandbox/etc/caddy" "$sandbox/late"
-rm "$sandbox/late-caddy"
 touch "$sandbox/bad-ops"
 run_test 1 校验
 [[ ! -e $sandbox/etc/caddy ]]
 rm "$sandbox/bad-ops"
+touch "$sandbox/bad-clone"
+run_test 37
+printf 'ops\nclone\n' | cmp - "$sandbox/calls"
+[[ ! -e $base ]]
+mv "$sandbox/bad-clone" "$sandbox/late-caddy"
+run_test 1 Caddy
+grep -Fxq 'late.example.com {}' "$sandbox/etc/caddy/Caddyfile"
+mv "$sandbox/etc/caddy" "$sandbox/late"
+rm "$sandbox/late-caddy" "$bin/caddy"
 original=$pipeline
 pipeline="${pipeline%)} -s -- --user tester)"
 expected_args='--user tester' arch=arm64 run_test 0
 pipeline=$original
-printf 'clone\nops\ninstall\n' | cmp - "$sandbox/calls"
+printf 'ops\nclone\ninstall\n' | cmp - "$sandbox/calls"
 run_test 1 upgrade.sh unchanged
 [[ ! -e $base/.env ]]
 mv "$base" "$sandbox/first"
